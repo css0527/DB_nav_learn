@@ -10,35 +10,35 @@ if [[ "$(uname -s)" != "Linux" || ! -x "$(command -v apt-get || true)" ]]; then
     exit 1
 fi
 
-for command in git cmake; do
-    if ! command -v "${command}" >/dev/null 2>&1; then
-        echo "未找到 ${command}，请先安装基础构建工具。" >&2
-        exit 1
+missing=()
+for package in git build-essential cmake libeigen3-dev libopencv-dev; do
+    if [[ "$(dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null)" != installed ]]; then
+        missing+=("$package")
     fi
 done
-
-if [[ "${EUID}" -eq 0 ]]; then
-    SUDO=""
-else
-    SUDO="sudo"
+if ((${#missing[@]})); then
+    sudo_cmd=()
+    if ((EUID != 0)); then sudo_cmd=(sudo); fi
+    "${sudo_cmd[@]}" apt-get install -y "${missing[@]}"
 fi
-
-${SUDO} apt-get install -y build-essential cmake libeigen3-dev
 
 cd "${ROOT_DIR}"
-git submodule update --init --recursive
-
-if [[ ! -f "${THIRD_DIR}/osqp/CMakeLists.txt" || ! -f "${THIRD_DIR}/osqp-eigen/CMakeLists.txt" ]]; then
-    echo "OSQP 或 OsqpEigen 子模块未初始化。" >&2
-    exit 1
-fi
+fetch_dependency() {
+    local path="3rd/$1" tag="$2" url="$3"
+    if [[ $(git ls-files --stage -- "$path" | cut -d' ' -f1) == 160000 ]]; then
+        git submodule update --init --recursive -- "$path"
+    elif [[ ! -f "$path/CMakeLists.txt" ]]; then
+        git clone --depth 1 --branch "$tag" "$url" "$path"
+    fi
+}
+fetch_dependency osqp v1.0.0 https://github.com/osqp/osqp.git
+fetch_dependency osqp-eigen v0.11.0 https://github.com/robotology/osqp-eigen.git
 
 cmake -S "${THIRD_DIR}/osqp" -B "${THIRD_DIR}/build-osqp" \
     -DCMAKE_BUILD_TYPE=Release \
-    -DUNITTESTS=OFF \
-    -DPYTHON=OFF \
-    -DMATLAB=OFF \
-    -DR_LANG=OFF \
+    -DOSQP_BUILD_UNITTESTS=OFF \
+    -DOSQP_BUILD_DEMO_EXE=OFF \
+    -DFETCHCONTENT_UPDATES_DISCONNECTED=ON \
     -DCMAKE_INSTALL_PREFIX="${INSTALL_DIR}"
 cmake --build "${THIRD_DIR}/build-osqp" --parallel
 cmake --install "${THIRD_DIR}/build-osqp"

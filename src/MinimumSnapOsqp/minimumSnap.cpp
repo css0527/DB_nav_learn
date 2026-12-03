@@ -864,8 +864,9 @@ std::pair<MinimumSnap::MatXd, MinimumSnap::MatXd> MinimumSnap::osqpExecute(
 
     // x、y两个方向使用相同的Q和A，仅上下界不同。
     for(int axis = 0; axis < 2; axis++){
-        VecXd axisLow = low.col(axis);
-        VecXd axisUp = up.col(axis);
+        // OSQP 使用有限哨兵表示无界；IEEE 无穷大会使对偶间隙出现 0 * inf。
+        VecXd axisLow = low.col(axis).cwiseMax(-OsqpEigen::INFTY);
+        VecXd axisUp = up.col(axis).cwiseMin(OsqpEigen::INFTY);
 
         OsqpEigen::Solver solver;
         solver.settings()->setVerbosity(false);
@@ -873,7 +874,12 @@ std::pair<MinimumSnap::MatXd, MinimumSnap::MatXd> MinimumSnap::osqpExecute(
         solver.settings()->setAbsoluteTolerance(1e-8);
         solver.settings()->setRelativeTolerance(1e-8);
         solver.settings()->setMaxIteration(20000);
+#if defined(OSQP_EIGEN_OSQP_IS_V1) && defined(OSQP_ENABLE_PROFILING)
+        // OsqpEigen 0.11 的 setTimeLimit 只识别 OSQP 0.x 的 PROFILING 宏。
+        solver.settings()->getSettings()->time_limit = 0.1;
+#else
         solver.settings()->setTimeLimit(0.1);
+#endif
         solver.data()->setNumberOfVariables(A.cols());
         solver.data()->setNumberOfConstraints(A.rows());
 

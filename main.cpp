@@ -69,11 +69,16 @@ YAstar::TMatrix<u_char> linearMask(int width, int height){
     return mask;
 }
 
-double test(Eigen::Vector2f start, Eigen::Vector2f end){
+double test(Eigen::Vector2f start, Eigen::Vector2f end, const char* outputImage = nullptr){
     std::cout<<"from ["<<start.x()<<", "<<start.y()<<"] to ["<<end.x()<<", "<<end.y()<<"]"<<std::endl;
     std::cout<<"// ["<<static_cast<int>(start.x() / 0.05f)<<", "<<static_cast<int>(start.y() / 0.05f)<<"]-["<<static_cast<int>(end.x() / 0.05f)<<", "<<static_cast<int>(end.y() / 0.05f)<<"] //"<<std::endl;
     std::cout<<"test({"<<start.x()<<", "<<start.y()<<"}, {"<<end.x()<<", "<<end.y()<<"});"<<std::endl;
-    cv::Mat map = cv::imread("../images/rmuc2025.png", cv::IMREAD_GRAYSCALE);
+    cv::Mat map = cv::imread(PLAY_MAP_PATH, cv::IMREAD_GRAYSCALE);
+    if(map.empty()){
+        std::cerr << "地图读取失败: " << PLAY_MAP_PATH << std::endl;
+        ++fail;
+        return 0;
+    }
     cv::Mat visualize = cv::Mat(map.rows, map.cols, CV_8UC3, cv::Scalar(255, 255, 255));
 
     // 图像高度用于Y轴翻转（图像坐标系从左上角开始，正常坐标系从左下角开始）
@@ -126,6 +131,8 @@ double test(Eigen::Vector2f start, Eigen::Vector2f end){
     std::cout<< "path length: "<<YAstar::getLength(path)<<std::endl;
 
     if(path.empty()){
+        std::cerr << "A* 未找到路径" << std::endl;
+        ++fail;
         return 0;
     }
     
@@ -184,8 +191,7 @@ double test(Eigen::Vector2f start, Eigen::Vector2f end){
     // 如果 SolveOutput 返回了最终 corridor，优先绘制它；否则回退到我们先前计算的 initCorridor
     if(!result.corridor.empty()){
         auto rects2 = SfcSquare::pointPair2Rects(result.corridor);
-        for(int a = 0; a<rects2.size();a++){
-            auto rect = rects2[a];
+        for(auto rect : rects2){
             rect.x = rect.x * 20;
             rect.y = rect.y * 20;
             rect.width = rect.width * 20;
@@ -195,20 +201,23 @@ double test(Eigen::Vector2f start, Eigen::Vector2f end){
     }
 
     cv::resize(visualize, visualize, cv::Size(visualize.cols*3, visualize.rows*3));
-    cv::imshow("path", visualize);
     // 验证路径
-    bool err = false;
+    bool err = !result.success || result.path.empty();
     for(auto& p : result.path){
-        if(p.x()<0 || p.x()>=map.cols/3.0f || p.y()<0 || p.y()>=map.rows/3.0f){
+        if(!p.allFinite() || p.x()<0 || p.x()>=map.cols*0.05f || p.y()<0 || p.y()>=map.rows*0.05f){
             err = true;
             break;
         }
     }
 
+    if(outputImage && !cv::imwrite(outputImage, visualize)){
+        std::cerr << "无法写入: " << outputImage << std::endl;
+        err = true;
+    }
     if(!err){
         pass++;
         float rate = static_cast<float>(pass)/(pass+fail)*100;
-        std::cout<<"\033[32mCheck Pass  accuracy: "<< pass << "/" << pass+fail << "  rate: " << rate << "%%  timeTotal:"<<
+        std::cout<<"\033[32mCheck Pass  accuracy: "<< pass << "/" << pass+fail << "  rate: " << rate << "%  timeTotal:"<<
          totalTime * 1e6 <<" us \033[0m"<<std::endl;
 
     }
@@ -216,16 +225,17 @@ double test(Eigen::Vector2f start, Eigen::Vector2f end){
         fail++;
         std::cout<<"\033[31mError accuracy: "<< pass << "/" << pass+fail << "  rate: " << static_cast<float>(pass)/(pass+fail)*100 
         << "\% start: [" << start.x() << ", " << start.y() << "]  end: [" << end.x() << ", " << end.y() << "]\033[0m"<<std::endl;
-        // cv::waitKey(0);
     }
-    // 自动测试脚本
-    cv::waitKey(0);
+    if(!outputImage){
+        cv::imshow("path", visualize);
+        cv::waitKey(0);
+    }
     return totalTime;
 }
 
 
 bool testSpeed(){
-    cv::Mat map = cv::imread("../images/rmuc2025.png", cv::IMREAD_GRAYSCALE);
+    cv::Mat map = cv::imread(PLAY_MAP_PATH, cv::IMREAD_GRAYSCALE);
     if(map.empty()){
         std::cout << "testSpeed: 地图读取失败" << std::endl;
         return false;
@@ -390,7 +400,7 @@ bool testSpeed(){
 #include <random>
 
 bool testKastar(){
-    cv::Mat map = cv::imread("../images/rmuc2025.png", cv::IMREAD_GRAYSCALE);
+    cv::Mat map = cv::imread(PLAY_MAP_PATH, cv::IMREAD_GRAYSCALE);
     if(map.empty()){
         std::cout<<"testKastar: 地图读取失败"<<std::endl;
         return false;
@@ -452,16 +462,29 @@ bool testKastar(){
     return true;
 }
 
-int main(){
-    testKastar();
-    testSpeed();
-    test({25.2695, 14.14615}, {1.47266, 9.1749});
-    test({2.5323, 1.88688}, {25.5733, 13.5454});
-    test({21.5323, 4.88688}, {4.1733, 14.1454});
-    test({4.0, 8.0}, {7.0, 0.95});
-    test({19.2695, 8.54615}, {1.47266, 9.1749});
-    test({4.29, 13.05}, {23.7, 0.95});
-    cv::Mat map = cv::imread("../images/rmuc2025.png", cv::IMREAD_GRAYSCALE);
+int main(int argc, char** argv){
+    if(argc == 2 && std::string(argv[1]) == "--smoke"){
+        double elapsed = test({2.5323, 1.88688}, {25.5733, 13.5454}, "smoke.png");
+        return elapsed > 0 && pass == 1 ? 0 : 1;
+    }
+    bool fixed = argc == 2 && std::string(argv[1]) == "--fixed";
+    if(argc != 1 && !fixed){
+        std::cerr << "Usage: " << argv[0] << " [--smoke|--fixed]" << std::endl;
+        return 2;
+    }
+    if(!fixed){
+        testKastar();
+        testSpeed();
+    }
+    test({25.2695, 14.14615}, {1.47266, 9.1749}, fixed ? "case1.png" : nullptr);
+    test({2.5323, 1.88688}, {25.5733, 13.5454}, fixed ? "case2.png" : nullptr);
+    test({21.5323, 4.88688}, {4.1733, 14.1454}, fixed ? "case3.png" : nullptr);
+    test({4.0, 8.0}, {7.0, 0.95}, fixed ? "case4.png" : nullptr);
+    test({19.2695, 8.54615}, {1.47266, 9.1749}, fixed ? "case5.png" : nullptr);
+    test({4.29, 13.05}, {23.7, 0.95}, fixed ? "case6.png" : nullptr);
+    if(fixed) return fail == 0 ? 0 : 1;
+    cv::Mat map = cv::imread(PLAY_MAP_PATH, cv::IMREAD_GRAYSCALE);
+    if(map.empty()) return 1;
     std::mt19937 gen(time(0));
     std::uniform_real_distribution<float> randx(0, 28);
     std::uniform_real_distribution<float> randy(0, 15);

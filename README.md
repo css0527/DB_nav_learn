@@ -38,13 +38,13 @@ https://github.com/user-attachments/assets/041856f4-c33e-4f42-a5ac-2c3a060bfb0f
 
 ## 环境配置
 
-核心依赖为支持C++11的编译器、Eigen3、OSQP和OsqpEigen。OSQP 与 OsqpEigen以固定版本作为子模块放在 `3rd` 目录中，运行环境配置脚本即可完成依赖安装、子模块初始化和依赖构建：
+在 Debian/Ubuntu 上，从仓库根目录运行以下脚本，安装 C++17 构建工具、Eigen3 和示例所需的 OpenCV，并构建求解器依赖：
 
 ```bash
 ./scripts/setup.sh
 ```
 
-脚本会将 OSQP 和 OsqpEigen 构建并安装到 `3rd/install`。OpenCV只用于 `main.cpp` 示例中的图片读取和可视化，不属于算法组件的核心依赖，需要运行示例时再自行安装。
+脚本优先使用仓库记录的子模块；当前提交没有子模块记录时，会从上游下载 OSQP v1.0.0 和 OsqpEigen v0.11.0。首次构建需要联网，求解器安装在 `3rd/install`，无需安装到系统目录。
 
 如果需要安装在环境内，可以选择以下命令行：
 ```bash
@@ -70,15 +70,18 @@ sudo make install
 ## 使用示例
 
 `main.cpp`只是一个使用示例，实际工程可以根据需要引入 `src` 中的组件源码。
-运行 `main.cpp` 示例：
+从仓库根目录构建并验证一条固定路线（无需桌面环境）：
 
 ```bash
-mkdir build
+cmake -S . -B build
+cmake --build build --parallel 4
 cd build
-cmake ..
-make -j4
-./play
+./play --smoke
 ```
+
+看到 `solve result: success=1` 和 `Check Pass` 表示 A* 搜索和 OSQP 轨迹优化成功；生成的轨迹图为当前目录下的 `smoke.png`。
+
+在 `build` 目录运行 `./play --fixed` 可逐条检查原示例的六条固定路线，输出 `case1.png` 至 `case6.png`，任一路线失败时返回非零。运行 `./play` 则使用原交互模式：需要桌面环境，在图像窗口按任意键继续，固定示例之后还有 1000 轮随机测试，可在终端按 Ctrl+C 提前退出。
 
 运行结果：
 ![](./images/example.png)
